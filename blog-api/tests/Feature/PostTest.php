@@ -1,6 +1,6 @@
 <?php
 
-use Illuminate\Foundation\Testing\TestCase;
+use Tests\TestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test; 
 use App\Models\User;

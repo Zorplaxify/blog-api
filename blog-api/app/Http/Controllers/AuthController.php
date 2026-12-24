@@ -145,8 +145,10 @@ class AuthController extends Controller
     private function revokeExpiredTokens(User $user): void
     {
         $user->tokens()
-            ->where('expires_at', '<', now())
-            ->orWhere('created_at', '<', now()->subDays(90)) 
+            ->where(function ($query) {
+                $query->where('expires_at', '<', now())
+                    ->orWhere('created_at', '<', now()->subDays(90));
+            })
             ->delete();
         
         $user->tokens()

@@ -30,23 +30,9 @@ class PruneExpiredTokens extends Command
         $hours = (int)$this->option('hours');
         $cutoff = now()->subHours($hours);
 
-        $query = PersonalAccessToken::where(function ($query) use ($cutoff) {
-            $query->where('expires_at', '<', $cutoff)
-                ->orWhere(function ($query) use ($cutoff) {
-                    $query->whereNull('expires_at')
-                        ->where('created_at', '<', $cutoff);
-                });
-        });
-
-        $deletedCount = $query->count();
-        $query->delete();
+        // Tokens without expires_at never expire, so they are still valid and must stay
+        $deletedCount = PersonalAccessToken::where('expires_at', '<', $cutoff)->delete();
 
         $this->info("Successfully pruned {$deletedCount} expired tokens.");
-
-        $veryOldCount = PersonalAccessToken::where('created_at', '<', now()->subDays(90))->delete();
-
-        if ($veryOldCount > 0) {
-            $this->info("Also deleted {$veryOldCount} very old tokens (90+ days).");
-        }
     }
 }

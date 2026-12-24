@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
-use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
 use PHPUnit\Framework\Attributes\Test;
 
-class SqlTests extends TestCase
+class SqlTest extends TestCase
 {
+  use RefreshDatabase;
+
   #[Test]
   public function test_sql_injection_prevention_in_search()
   {
@@ -18,6 +21,6 @@ class SqlTests extends TestCase
   public function test_sql_injection_prevention_in_filters()
   {
       $response = $this->getJson('/api/posts?sort=id; DROP TABLE posts--');
-      $response->assertStatus(200); 
+      $response->assertStatus(422); 
   }
 }

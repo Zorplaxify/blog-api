@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Post;
 use App\Http\Requests\StorePostRequest;
+use App\Rules\MaxBytes;
+use App\Support\PostSanitizer;
 use Illuminate\Support\Facades\Cache;
 use App\Http\Resources\PostCollection;
 use App\Http\Resources\PostResource;
@@ -12,11 +14,23 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 class PostController extends Controller
 {
+    private const MAX_PER_PAGE = 100;
+
     /**
      * Display a listing of the resource.
      */
     public function index(Request $request)
     {
+        $request->validate([
+            'search' => 'nullable|string',
+            'user_id' => 'nullable|integer|min:1',
+            'sort' => 'nullable|string|in:created_at,title,updated_at',
+            'direction' => 'nullable|string|in:asc,desc',
+            'per_page' => 'nullable|integer|min:1|max:' . self::MAX_PER_PAGE,
+            // Larger pages would overflow the integer offset
+            'page' => 'nullable|integer|min:1|max:' . intdiv(PHP_INT_MAX, self::MAX_PER_PAGE),
+        ]);
+
         $cacheKey = $this->generateSafeCacheKey($request);
         
         $posts = Cache::remember($cacheKey, 60, function() use ($request) {
@@ -25,27 +39,18 @@ class PostController extends Controller
             if ($request->filled('search')) {
                 $searchTerm = $request->input('search');
             
-                $query->where('title', 'LIKE', "%{$searchTerm}%")
-                ->orWhere('content', 'LIKE', "%{$searchTerm}%");
+                $query->where(function ($query) use ($searchTerm) {
+                    $query->where('title', 'LIKE', "%{$searchTerm}%")
+                        ->orWhere('content', 'LIKE', "%{$searchTerm}%");
+                });
             }
             
             if ($request->filled('user_id')) {
                 $query->where('user_id', $request->user_id);
             }
             
-            $allowedSorts = ['created_at', 'title', 'updated_at'];
-            $sort = in_array($request->get('sort'), $allowedSorts) 
-                ? $request->get('sort') 
-                : 'created_at';
-                
-            $direction = in_array(strtolower($request->get('direction')), ['asc', 'desc']) 
-                ? $request->get('direction') 
-                : 'desc';
-            
-            $perPage = min($request->get('per_page', 10), 100); 
-            
-            return $query->orderBy($sort, $direction)
-                        ->paginate($perPage);
+            return $query->orderBy($request->input('sort') ?? 'created_at', $request->input('direction') ?? 'desc')
+                        ->paginate((int) ($request->input('per_page') ?? 10));
         });
     
         return new PostCollection($posts);
@@ -62,13 +67,7 @@ class PostController extends Controller
         
         foreach ($allowedParams as $param) {
             if ($request->has($param)) {
-                $value = $request->input($param);
-                
-                if (is_string($value)) {
-                    $value = substr($value, 0, 50); 
-                }
-                
-                $normalizedParams[$param] = $value;
+                $normalizedParams[$param] = $request->input($param);
             }
         }
         
@@ -126,9 +125,11 @@ class PostController extends Controller
                 ], 403);
             }
             
+            $request->merge(PostSanitizer::clean($request->only(['content'])));
+            
             $validated = $request->validate([
                 'title' => 'sometimes|required|string|max:255',
-                'content' => 'sometimes|required|string'
+                'content' => ['sometimes', 'required', 'string', new MaxBytes(MaxBytes::TEXT_COLUMN)]
             ]);
             
             $post->update($validated);

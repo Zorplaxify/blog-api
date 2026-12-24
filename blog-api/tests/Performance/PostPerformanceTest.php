@@ -1,12 +1,15 @@
 <?php
 
-use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
 use PHPUnit\Framework\Attributes\Test; 
 use App\Models\Post;
 
 
 class PostPerformanceTest extends TestCase
 {
+    use RefreshDatabase;
+
     #[Test]
     public function posts_index_performance()
     {

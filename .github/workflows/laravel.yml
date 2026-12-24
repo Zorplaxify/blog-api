@@ -5,9 +5,18 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: blog-api
+
+    # For the migration step; the tests get the same settings from phpunit.xml
+    env:
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
     
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
     
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
@@ -17,10 +26,10 @@ jobs:
         coverage: xdebug
     
     - name: Cache Composer packages
-      uses: actions/cache@v3
+      uses: actions/cache@v6
       with:
-        path: vendor
-        key: ${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
+        path: blog-api/vendor
+        key: ${{ runner.os }}-php-${{ hashFiles('blog-api/composer.lock') }}
     
     - name: Install Dependencies
       run: composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
@@ -34,8 +43,6 @@ jobs:
     - name: Setup Test Environment
       run: |
         echo "APP_DEBUG=true" >> .env
-        echo "DB_CONNECTION=sqlite" >> .env
-        echo "DB_DATABASE=:memory:" >> .env
         echo "CACHE_DRIVER=array" >> .env
         echo "QUEUE_CONNECTION=sync" >> .env
     
@@ -49,16 +56,17 @@ jobs:
       run: php artisan test --coverage-clover=coverage.xml --log-junit junit.xml
     
     - name: Upload Coverage
-      uses: codecov/codecov-action@v3
+      uses: codecov/codecov-action@v7
       with:
-        file: ./coverage.xml
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: ./blog-api/coverage.xml
     
     - name: Upload Test Results
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: test-results
         path: |
-          junit.xml
-          coverage.xml
+          blog-api/junit.xml
+          blog-api/coverage.xml
         retention-days: 30

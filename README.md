@@ -143,6 +143,11 @@ All tokens include these permissions:
 - `profile:read` - Read user profile information
 - `auth:logout` - Logout capability
 
+### Post Fields
+
+- `title` - plain text, stored and returned exactly as sent (only leading and trailing spaces are removed). It may contain characters such as `<` and `&`, so the client **must** HTML-escape it when displaying it in HTML.
+- `content` - HTML, sanitized on the server with HTMLPurifier. At most 65,535 bytes after sanitizing.
+
 ### Protected Endpoints (Require Authentication)
 
 * **Create Post**
@@ -190,9 +195,12 @@ Authorization: Bearer your_token
 
 * `search` - Search in title and content
 * `user_id` - Filter by user ID
-* `sort` - Sort field (title, created_at, etc.)
-* `direction` - Sort direction (asc, desc)
-* `per_page` - Items per page (default: 10)
+* `sort` - Sort field: `created_at` (default), `updated_at` or `title`
+* `direction` - Sort direction: `asc` or `desc` (default)
+* `per_page` - Items per page, 1 to 100 (default: 10)
+* `page` - Page number, from 1
+
+Invalid values return `422`.
 
 ---
 
@@ -293,14 +301,14 @@ Import `Blog-API.postman_collection.json` from the root directory into Postman f
 - **SQL Injection Protection** - Eloquent ORM with parameter binding
 - **Mass Assignment Protection** - Strict `$fillable` properties
 - **Input Validation** - Comprehensive FormRequest validation
-- **CORS Protection** - Configured CORS middleware
+- **CORS** - Laravel defaults: API requests are allowed from any website (any origin), cookies/credentials are not allowed
 
 ### Authentication & Authorization
 
 - **Token-Based Auth** - Laravel Sanctum with ability-based permissions
 - **Token Expiration** - Tokens expire after 7 days
 - **Automatic Token Pruning** - Expired tokens automatically removed (configurable timeframe)
-- **Legacy Token Cleanup** - Tokens without expiry date removed after 30 days
+- **Legacy Token Cleanup** - Tokens without expiry date removed after 30 days (when the user next logs in)
 - **Limited Token Abilities** - Scope-based access control:
   - `posts:read` - View posts
   - `posts:write-own` - Create/edit own posts  

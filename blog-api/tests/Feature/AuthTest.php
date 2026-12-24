@@ -4,13 +4,24 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Foundation\Testing\TestCase;
+use Laravel\Sanctum\PersonalAccessToken;
+use Tests\TestCase;
 use PHPUnit\Framework\Attributes\Test;
 
 class AuthTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Http::fake([
+            'https://api.pwnedpasswords.com/*' => Http::response('', 200)
+        ]);
+    }
 
     #[Test]
     public function user_can_register_with_valid_data()
@@ -178,5 +189,122 @@ class AuthTest extends TestCase
         $response = $this->postJson('/api/auth/logout');
 
         $response->assertStatus(401);
+    }
+
+    #[Test]
+    public function login_revokes_only_own_old_tokens()
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create();
+
+        $makeOldToken = function (User $owner) {
+            $token = $owner->createToken('old', ['*'], now()->addYear())->accessToken;
+            $token->forceFill(['created_at' => now()->subDays(91)])->save();
+
+            return $token;
+        };
+
+        $ownOld = $makeOldToken($user);
+        $othersOld = $makeOldToken($other);
+        $ownExpired = $user->createToken('expired', ['*'], now()->subDay())->accessToken;
+        $ownValid = $user->createToken('valid', ['*'], now()->addDay())->accessToken;
+
+        $this->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'password'
+        ])->assertStatus(200);
+
+        $this->assertModelMissing($ownOld);
+        $this->assertModelMissing($ownExpired);
+        $this->assertModelExists($ownValid);
+        $this->assertModelExists($othersOld);
+    }
+
+    #[Test]
+    public function token_from_login_can_create_a_post()
+    {
+        $user = User::factory()->create();
+
+        $token = $this->postJson('/api/auth/login', [
+            'email' => $user->email,
+            'password' => 'password'
+        ])->assertStatus(200)->json('token');
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson('/api/posts', ['title' => 'My post', 'content' => 'Text'])
+            ->assertStatus(201);
+
+        $this->assertDatabaseHas('posts', ['title' => 'My post', 'user_id' => $user->id]);
+    }
+
+    #[Test]
+    public function token_from_registration_can_create_a_post()
+    {
+        $token = $this->postJson('/api/auth/register', [
+            'name' => 'John Doe',
+            'email' => 'john@example.com',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!'
+        ])->assertStatus(201)->json('token');
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson('/api/posts', ['title' => 'My post', 'content' => 'Text'])
+            ->assertStatus(201);
+    }
+
+    #[Test]
+    public function guest_gets_json_401_on_protected_routes_without_accept_header()
+    {
+        $requests = [
+            ['POST', '/api/posts'],
+            ['PUT', '/api/posts/1'],
+            ['DELETE', '/api/posts/1'],
+            ['POST', '/api/auth/logout'],
+        ];
+
+        foreach ($requests as [$method, $url]) {
+            $this->call($method, $url)
+                ->assertStatus(401)
+                ->assertHeader('Content-Type', 'application/json')
+                ->assertExactJson(['message' => 'Unauthenticated.']);
+        }
+    }
+
+    #[Test]
+    public function issued_tokens_expire_after_seven_days()
+    {
+        $this->freezeSecond();
+        $credentials = ['email' => 'john@example.com', 'password' => 'Password123!'];
+
+        $tokens = [
+            'registration' => $this->postJson('/api/auth/register', $credentials + [
+                'name' => 'John Doe',
+                'password_confirmation' => 'Password123!'
+            ])->assertStatus(201)->json('token'),
+            'login' => $this->postJson('/api/auth/login', $credentials)->assertStatus(200)->json('token'),
+        ];
+
+        $expiresAt = now()->addDays(7);
+        foreach (PersonalAccessToken::all() as $token) {
+            $this->assertTrue($expiresAt->equalTo($token->expires_at));
+        }
+        $this->assertDatabaseCount('personal_access_tokens', 2);
+
+        $statusWith = function (string $token) {
+            // Forget the user resolved by the previous request
+            $this->app['auth']->forgetGuards();
+
+            return $this->postJson('/api/posts', ['title' => 'Post', 'content' => 'Text'], [
+                'Authorization' => 'Bearer ' . $token
+            ])->status();
+        };
+
+        foreach ($tokens as $source => $token) {
+            $this->travelTo($expiresAt->copy()->subMinute());
+            $this->assertSame(201, $statusWith($token), "Valid token from {$source}");
+
+            $this->travelTo($expiresAt->copy()->addMinute());
+            $this->assertSame(401, $statusWith($token), "Expired token from {$source}");
+        }
     }
 }
